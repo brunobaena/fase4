@@ -108,6 +108,15 @@ jobs:
       TF_VAR_terraform_role_arn: ${{ secrets.AWS_ROLE_TERRAFORM }}
       TF_VAR_eks_existing_pipeline_access: 'false'
       TF_VAR_argocd_allowed_cidrs: ${{ vars.ARGOCD_ALLOWED_CIDRS }}
+      # License key do New Relic: cadastrada como secret NEWRELIC_LICENSE_KEY no repositorio.
+      # O Terraform grava o valor no Secrets Manager e o ExternalSecret o entrega ao OTel Collector.
+      TF_VAR_newrelic_license_key: ${{ secrets.NEWRELIC_LICENSE_KEY }}
+      TF_VAR_newrelic_user_api_key: ${{ secrets.NEWRELIC_USER_API_KEY }}
+      TF_VAR_newrelic_account_id: ${{ vars.NEWRELIC_ACCOUNT_ID || '' }}
+      TF_VAR_newrelic_cluster_name: ${{ vars.NEWRELIC_CLUSTER_NAME || 'teste' }}
+      TF_VAR_newrelic_region: ${{ vars.NEWRELIC_REGION || 'US' }}
+      TF_VAR_newrelic_low_data_mode: 'true'
+      TF_VAR_newrelic_enable_atp: 'false'
     steps:
       - name: 📥 Checkout
         uses: actions/checkout@v7

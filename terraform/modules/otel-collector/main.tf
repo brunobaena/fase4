@@ -1,0 +1,156 @@
+# OTel Collector como peca central de telemetria: recebe OTLP (gRPC 4317 / HTTP 4318) dos
+# microsservicos e roteia cada sinal para o backend correto:
+#   metricas -> Prometheus (remote write) + New Relic
+#   logs     -> Loki (OTLP) + New Relic
+#   traces   -> New Relic (APM)
+# A license key do New Relic vem de um Secret do Kubernetes (criado pelo ExternalSecret em
+# k8s/observability) e nunca aparece no values nem no state do Terraform.
+resource "helm_release" "otel_collector" {
+  name             = "otel-collector"
+  repository       = "https://open-telemetry.github.io/opentelemetry-helm-charts"
+  chart            = "opentelemetry-collector"
+  version          = var.chart_version != "" ? var.chart_version : null
+  namespace        = var.namespace
+  create_namespace = true
+
+  atomic          = true
+  cleanup_on_fail = true
+  wait            = true
+  timeout         = 600
+
+  values = [yamlencode({
+    mode = "deployment"
+
+    image = {
+      repository = "otel/opentelemetry-collector-contrib"
+    }
+
+    replicaCount = 1
+
+    resources = {
+      requests = {
+        cpu    = "50m"
+        memory = "128Mi"
+      }
+      limits = {
+        cpu    = "300m"
+        memory = "512Mi"
+      }
+    }
+
+    ports = [
+      {
+        name          = "otlp-grpc"
+        port          = 4317
+        containerPort = 4317
+        protocol      = "TCP"
+      },
+      {
+        name          = "otlp-http"
+        port          = 4318
+        containerPort = 4318
+        protocol      = "TCP"
+      },
+    ]
+
+    extraEnvs = [
+      {
+        name = "NEW_RELIC_LICENSE_KEY"
+        valueFrom = {
+          secretKeyRef = {
+            name = var.license_secret_name
+            key  = var.license_secret_key
+            # O Secret e criado pelo ExternalSecret (ArgoCD) depois deste helm_release.
+            # Sem optional=true o pod ficaria em CreateContainerConfigError e o helm wait falharia.
+            optional = true
+          }
+        }
+      },
+    ]
+
+    config = {
+      receivers = {
+        otlp = {
+          protocols = {
+            grpc = {
+              endpoint = "0.0.0.0:4317"
+            }
+            http = {
+              endpoint = "0.0.0.0:4318"
+            }
+          }
+        }
+      }
+
+      processors = {
+        memory_limiter = {
+          check_interval         = "5s"
+          limit_percentage       = 80
+          spike_limit_percentage = 25
+        }
+
+        # Carimba o cluster em todo sinal para separar os dados no New Relic.
+        resource = {
+          attributes = [
+            {
+              key    = "cluster"
+              value  = var.cluster_name
+              action = "upsert"
+            },
+            {
+              key    = "k8s.cluster.name"
+              value  = var.cluster_name
+              action = "upsert"
+            },
+          ]
+        }
+
+        batch = {
+          timeout         = "5s"
+          send_batch_size = 1024
+        }
+      }
+
+      exporters = {
+        # Prometheus roda com enableRemoteWriteReceiver=true (modules/prometheus).
+        prometheusremotewrite = {
+          endpoint = "http://kube-prometheus-stack-prometheus.${var.namespace}.svc.cluster.local:9090/api/v1/write"
+          resource_to_telemetry_conversion = {
+            enabled = true
+          }
+        }
+
+        otlphttp = {
+          endpoint = var.newrelic_otlp_endpoint
+          headers = {
+            api-key = "$${env:NEW_RELIC_LICENSE_KEY}"
+          }
+        }
+
+        "otlphttp/loki" = {
+          logs_endpoint = "http://loki.${var.namespace}.svc.cluster.local:3100/otlp/v1/logs"
+        }
+      }
+
+      service = {
+        pipelines = {
+          metrics = {
+            receivers  = ["otlp"]
+            processors = ["memory_limiter", "resource", "batch"]
+            exporters  = ["prometheusremotewrite", "otlphttp"]
+          }
+          logs = {
+            receivers  = ["otlp"]
+            processors = ["memory_limiter", "resource", "batch"]
+            exporters  = ["otlphttp/loki", "otlphttp"]
+          }
+          traces = {
+            receivers  = ["otlp"]
+            processors = ["memory_limiter", "resource", "batch"]
+            exporters  = ["otlphttp"]
+          }
+        }
+      }
+    }
+  })]
+}

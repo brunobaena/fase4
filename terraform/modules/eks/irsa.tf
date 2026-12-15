@@ -38,6 +38,8 @@ resource "aws_iam_policy" "eso" {
         Resource = [
           "arn:aws:secretsmanager:us-east-2:${local.account_id}:secret:${var.project_name}/apps/*",
           "arn:aws:secretsmanager:us-east-2:${local.account_id}:secret:rds!db-*",
+          # License key e User API key do New Relic consumidas pelos ExternalSecrets de k8s/observability.
+          "arn:aws:secretsmanager:us-east-2:${local.account_id}:secret:${var.project_name}/newrelic-*",
         ]
       }
     ]

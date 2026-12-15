@@ -1,0 +1,11 @@
+# Namespace das ferramentas de observabilidade. Os helm_release de terraform/modules/{prometheus,loki,grafana}
+# tambem usam create_namespace, entao o ArgoCD apenas adota o namespace ja existente.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: observability
+  labels:
+    app.kubernetes.io/part-of: togglemaster
+    env: production
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"

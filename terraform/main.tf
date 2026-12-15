@@ -106,3 +106,49 @@ module "metrics_server" {
 
   depends_on = [module.eks]
 }
+
+module "prometheus" {
+  source = "./modules/prometheus"
+
+  depends_on = [module.eks]
+}
+
+module "loki" {
+  source = "./modules/loki"
+
+  depends_on = [module.eks]
+}
+
+module "grafana" {
+  source = "./modules/grafana"
+
+  project_name         = var.project_name
+  aws_region           = var.aws_region
+  allowed_cidrs        = var.argocd_allowed_cidrs
+  newrelic_graphql_url = var.newrelic_region == "EU" ? "https://api.eu.newrelic.com/graphql" : "https://api.newrelic.com/graphql"
+
+  depends_on = [module.eks, module.prometheus, module.loki, module.ingress_nginx]
+}
+
+module "otel_collector" {
+  source = "./modules/otel-collector"
+
+  cluster_name           = var.eks_cluster_name
+  newrelic_otlp_endpoint = var.newrelic_region == "EU" ? "https://otlp.eu01.nr-data.net:4318" : "https://otlp.nr-data.net:4318"
+
+  depends_on = [module.eks, module.prometheus, module.loki]
+}
+
+module "newrelic" {
+  source = "./modules/newrelic"
+
+  project_name  = var.project_name
+  aws_region    = var.aws_region
+  cluster_name  = var.newrelic_cluster_name
+  license_key   = var.newrelic_license_key
+  user_api_key  = var.newrelic_user_api_key
+  low_data_mode = var.newrelic_low_data_mode
+  enable_atp    = var.newrelic_enable_atp
+
+  depends_on = [module.eks]
+}
