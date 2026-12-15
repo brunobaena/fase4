@@ -113,3 +113,45 @@ output "auth_master_key_command" {
   description = "Le a MASTER_KEY do auth-service (usada em teste-e2e.sh --master-key)"
   value       = "aws secretsmanager get-secret-value --secret-id ${module.databases.auth_master_key_secret_name} --region ${var.aws_region} --query SecretString --output text"
 }
+
+output "grafana_port_forward_command" {
+  description = "Execute e acesse http://localhost:3000 (dashboard ToggleMaster - Saude do Ecossistema)"
+  value       = module.grafana.port_forward_command
+}
+
+output "grafana_url" {
+  description = "URL do Grafana pelo ingress-nginx (restrita aos CIDRs de argocd_allowed_cidrs)"
+  value       = module.grafana.url
+}
+
+output "grafana_allowed_cidrs" {
+  description = "CIDRs autorizados no Ingress do Grafana (mesmo valor de argocd_allowed_cidrs)"
+  value       = module.grafana.allowed_cidrs
+}
+
+output "grafana_admin_password_command" {
+  description = "Le a senha do usuario admin do Grafana no Secrets Manager"
+  value       = module.grafana.admin_password_command
+}
+
+output "prometheus_port_forward_command" {
+  value = module.prometheus.port_forward_command
+}
+
+output "loki_port_forward_command" {
+  value = module.loki.port_forward_command
+}
+
+output "otel_collector_otlp_grpc_endpoint" {
+  description = "Endpoint OTLP gRPC para os microsservicos (OTEL_EXPORTER_OTLP_ENDPOINT)"
+  value       = module.otel_collector.otlp_grpc_endpoint
+}
+
+output "otel_collector_port_forward_command" {
+  value = module.otel_collector.port_forward_command
+}
+
+output "newrelic_license_key_command" {
+  description = "Le a license key do New Relic no Secrets Manager"
+  value       = module.newrelic.license_key_command
+}

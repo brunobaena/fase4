@@ -1,0 +1,157 @@
+# Loki em modo SingleBinary (um unico pod com todos os componentes) + Promtail como DaemonSet
+# coletando /var/log/pods de todos os nodes. Sem EBS CSI no cluster, o armazenamento e emptyDir.
+resource "helm_release" "loki" {
+  name             = "loki"
+  repository       = "https://grafana.github.io/helm-charts"
+  chart            = "loki"
+  version          = var.chart_version != "" ? var.chart_version : null
+  namespace        = var.namespace
+  create_namespace = true
+
+  atomic          = true
+  cleanup_on_fail = true
+  # helm upgrade --install: adota release ja existente no cluster em vez de falhar com
+  # "cannot re-use a name that is still in use" quando o state perdeu o registro.
+  upgrade_install = true
+  wait            = true
+  timeout         = 600
+
+  values = [yamlencode({
+    fullnameOverride = "loki"
+    deploymentMode   = "SingleBinary"
+
+    loki = {
+      auth_enabled = false
+
+      commonConfig = {
+        replication_factor = 1
+      }
+
+      storage = {
+        type = "filesystem"
+      }
+
+      schemaConfig = {
+        configs = [
+          {
+            from         = "2024-04-01"
+            store        = "tsdb"
+            object_store = "filesystem"
+            schema       = "v13"
+            index = {
+              prefix = "loki_index_"
+              period = "24h"
+            }
+          },
+        ]
+      }
+
+      limits_config = {
+        retention_period = var.retention_period
+
+        # Necessario para o endpoint /otlp/v1/logs usado pelo OTel Collector.
+        allow_structured_metadata = true
+      }
+
+      compactor = {
+        retention_enabled    = true
+        delete_request_store = "filesystem"
+      }
+    }
+
+    singleBinary = {
+      replicas = 1
+
+      persistence = {
+        enabled = false
+      }
+
+      resources = {
+        requests = {
+          cpu    = "100m"
+          memory = "256Mi"
+        }
+        limits = {
+          cpu    = "500m"
+          memory = "1Gi"
+        }
+      }
+    }
+
+    # Modos distribuidos desligados: o SingleBinary assume read/write/backend.
+    read = {
+      replicas = 0
+    }
+
+    write = {
+      replicas = 0
+    }
+
+    backend = {
+      replicas = 0
+    }
+
+    chunksCache = {
+      enabled = false
+    }
+
+    resultsCache = {
+      enabled = false
+    }
+
+    gateway = {
+      enabled = false
+    }
+
+    lokiCanary = {
+      enabled = false
+    }
+
+    test = {
+      enabled = false
+    }
+  })]
+}
+
+# Promtail: chart congelado (o sucessor e o Grafana Alloy), mantido por ser o coletor que o Loki
+# documenta para Kubernetes. Publica em http://loki.<namespace>.svc.cluster.local:3100.
+resource "helm_release" "promtail" {
+  name       = "promtail"
+  repository = "https://grafana.github.io/helm-charts"
+  chart      = "promtail"
+  version    = var.promtail_chart_version != "" ? var.promtail_chart_version : null
+  namespace  = helm_release.loki.namespace
+
+  atomic          = true
+  cleanup_on_fail = true
+  upgrade_install = true
+  wait            = true
+  timeout         = 300
+
+  values = [yamlencode({
+    config = {
+      clients = [
+        {
+          url = "http://loki.${helm_release.loki.namespace}.svc.cluster.local:3100/loki/api/v1/push"
+        },
+      ]
+    }
+
+    tolerations = [
+      {
+        operator = "Exists"
+      },
+    ]
+
+    resources = {
+      requests = {
+        cpu    = "50m"
+        memory = "64Mi"
+      }
+      limits = {
+        cpu    = "200m"
+        memory = "256Mi"
+      }
+    }
+  })]
+}

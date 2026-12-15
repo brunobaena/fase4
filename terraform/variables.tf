@@ -163,3 +163,52 @@ variable "argocd_allowed_cidrs" {
     error_message = "Informe ao menos um CIDR em argocd_allowed_cidrs para nao expor o ArgoCD a internet."
   }
 }
+
+variable "newrelic_license_key" {
+  description = "License key do New Relic (injetada via TF_VAR_newrelic_license_key, nunca versionada)"
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
+variable "newrelic_cluster_name" {
+  description = "Nome do cluster exibido no New Relic"
+  type        = string
+  default     = "teste"
+}
+
+variable "newrelic_region" {
+  description = "Regiao do New Relic (US ou EU)"
+  type        = string
+  default     = "US"
+
+  validation {
+    condition     = contains(["US", "EU"], var.newrelic_region)
+    error_message = "newrelic_region deve ser US ou EU."
+  }
+}
+
+variable "newrelic_low_data_mode" {
+  description = "Reduz o volume de dados enviados ao New Relic"
+  type        = bool
+  default     = true
+}
+
+variable "newrelic_enable_atp" {
+  description = "Habilita o ATP do New Relic"
+  type        = bool
+  default     = false
+}
+
+variable "newrelic_user_api_key" {
+  description = "User API key (NRAK-) usada pelo Grafana para consultar o New Relic via NerdGraph. Injetada via TF_VAR_newrelic_user_api_key"
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
+variable "newrelic_account_id" {
+  description = "Account ID do New Relic consultado nos paineis NRQL"
+  type        = string
+  default     = ""
+}
