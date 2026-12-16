@@ -26,7 +26,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: auth-service
-          image: 997739472885.dkr.ecr.us-east-2.amazonaws.com/fiap/auth-service:sha-d9bda204f5139e62ab5520c8f0365f6cc9060bb2
+          image: 997739472885.dkr.ecr.us-east-2.amazonaws.com/fiap/auth-service:sha-175e7619ab81d2da4a32c1763cd242825850f469
           imagePullPolicy: Always
           ports:
             - containerPort: 8001
