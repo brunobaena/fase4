@@ -2,9 +2,19 @@ name: evaluation-service
 
 on:
   pull_request:
+    paths:
+      - 'evaluation-service/**'
+      - '.github/workflows/evaluation-service.yml'
+      - '.github/workflows/microservice-go.yml'
+      - '.github/workflows/microservice-ci.yml'
   push:
     branches:
       - main
+    paths:
+      - 'evaluation-service/**'
+      - '.github/workflows/evaluation-service.yml'
+      - '.github/workflows/microservice-go.yml'
+      - '.github/workflows/microservice-ci.yml'
 
 permissions:
   contents: write

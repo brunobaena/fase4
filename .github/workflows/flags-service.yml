@@ -2,9 +2,19 @@ name: flags-service
 
 on:
   pull_request:
+    paths:
+      - 'flags-service/**'
+      - '.github/workflows/flags-service.yml'
+      - '.github/workflows/microservice-python.yml'
+      - '.github/workflows/microservice-ci.yml'
   push:
     branches:
       - main
+    paths:
+      - 'flags-service/**'
+      - '.github/workflows/flags-service.yml'
+      - '.github/workflows/microservice-python.yml'
+      - '.github/workflows/microservice-ci.yml'
 
 permissions:
   contents: write

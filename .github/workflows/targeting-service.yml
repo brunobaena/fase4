@@ -2,9 +2,19 @@ name: targeting-service
 
 on:
   pull_request:
+    paths:
+      - 'targeting-service/**'
+      - '.github/workflows/targeting-service.yml'
+      - '.github/workflows/microservice-python.yml'
+      - '.github/workflows/microservice-ci.yml'
   push:
     branches:
       - main
+    paths:
+      - 'targeting-service/**'
+      - '.github/workflows/targeting-service.yml'
+      - '.github/workflows/microservice-python.yml'
+      - '.github/workflows/microservice-ci.yml'
 
 permissions:
   contents: write

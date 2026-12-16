@@ -2,9 +2,19 @@ name: auth-service
 
 on:
   pull_request:
+    paths:
+      - 'auth-service/**'
+      - '.github/workflows/auth-service.yml'
+      - '.github/workflows/microservice-go.yml'
+      - '.github/workflows/microservice-ci.yml'
   push:
     branches:
       - main
+    paths:
+      - 'auth-service/**'
+      - '.github/workflows/auth-service.yml'
+      - '.github/workflows/microservice-go.yml'
+      - '.github/workflows/microservice-ci.yml'
 
 permissions:
   contents: write
