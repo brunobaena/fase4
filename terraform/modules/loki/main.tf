@@ -10,11 +10,11 @@ resource "helm_release" "loki" {
 
   atomic          = true
   cleanup_on_fail = true
-  # helm upgrade --install: adota release ja existente no cluster em vez de falhar com
-  # "cannot re-use a name that is still in use" quando o state perdeu o registro.
-  upgrade_install = true
-  wait            = true
-  timeout         = 600
+  # Sem upgrade_install: com ele o provider consulta o cluster no plan para descobrir a
+  # release instalada e o plan falha com "Kubernetes cluster unreachable" quando o EKS
+  # ainda nao existe (mesmo apply). Para adotar uma release orfa, use terraform import.
+  wait    = true
+  timeout = 600
 
   values = [yamlencode({
     fullnameOverride = "loki"
@@ -124,9 +124,9 @@ resource "helm_release" "promtail" {
 
   atomic          = true
   cleanup_on_fail = true
-  upgrade_install = true
-  wait            = true
-  timeout         = 300
+  # Mesmo motivo do helm_release.loki: upgrade_install quebra o plan sem cluster.
+  wait    = true
+  timeout = 300
 
   values = [yamlencode({
     config = {

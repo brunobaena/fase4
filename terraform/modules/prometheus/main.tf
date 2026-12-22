@@ -11,11 +11,11 @@ resource "helm_release" "prometheus" {
 
   atomic          = true
   cleanup_on_fail = true
-  # helm upgrade --install: adota release ja existente no cluster em vez de falhar com
-  # "cannot re-use a name that is still in use" quando o state perdeu o registro.
-  upgrade_install = true
-  wait            = true
-  timeout         = 900
+  # Sem upgrade_install: com ele o provider consulta o cluster no plan para descobrir a
+  # release instalada e o plan falha com "Kubernetes cluster unreachable" quando o EKS
+  # ainda nao existe (mesmo apply). Para adotar uma release orfa, use terraform import.
+  wait    = true
+  timeout = 900
 
   values = [yamlencode({
     fullnameOverride = "kube-prometheus-stack"
