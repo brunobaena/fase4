@@ -14,7 +14,7 @@ resource "helm_release" "loki" {
   # release instalada e o plan falha com "Kubernetes cluster unreachable" quando o EKS
   # ainda nao existe (mesmo apply). Para adotar uma release orfa, use terraform import.
   wait    = true
-  timeout = 600
+  timeout = 900
 
   values = [yamlencode({
     fullnameOverride = "loki"
@@ -65,6 +65,32 @@ resource "helm_release" "loki" {
       persistence = {
         enabled = false
       }
+
+      # O chart nao cria volume para /var/loki quando persistence.enabled = false, e o
+      # container roda com readOnlyRootFilesystem = true. Sem este emptyDir o Loki falha ao
+      # criar /var/loki/wal e /var/loki/chunks ("read-only file system"), o pod entra em
+      # CrashLoopBackOff e o helm wait estoura o timeout.
+      extraVolumes = [
+        {
+          name     = "storage"
+          emptyDir = {}
+        },
+      ]
+
+      extraVolumeMounts = [
+        {
+          name      = "storage"
+          mountPath = "/var/loki"
+        },
+      ]
+
+      # Mantem o heap abaixo do limit de 1Gi para evitar OOMKilled durante o startup.
+      extraEnv = [
+        {
+          name  = "GOMEMLIMIT"
+          value = "900MiB"
+        },
+      ]
 
       resources = {
         requests = {

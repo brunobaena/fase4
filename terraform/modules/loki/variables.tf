@@ -7,13 +7,13 @@ variable "namespace" {
 variable "chart_version" {
   description = "Versao do chart Helm loki (vazio = mais recente)"
   type        = string
-  default     = ""
+  default     = "7.7.0"
 }
 
 variable "promtail_chart_version" {
   description = "Versao do chart Helm promtail (vazio = mais recente)"
   type        = string
-  default     = ""
+  default     = "6.17.1"
 }
 
 variable "retention_period" {

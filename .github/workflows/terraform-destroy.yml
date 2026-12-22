@@ -1,0 +1,410 @@
+name: Terraform Destroy (Unificado)
+
+on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: 'O que destruir'
+        type: choice
+        required: true
+        default: all
+        options:
+          - all
+          - terraform
+          - bootstrap
+          - iam
+      confirm:
+        description: 'Digite DESTROY para confirmar a destruicao'
+        type: string
+        required: true
+      purge_state_bucket:
+        description: 'Esvaziar o bucket de state (todas as versoes) antes de destruir o bootstrap'
+        type: boolean
+        required: true
+        default: true
+      remove_github_secrets:
+        description: 'Remover os secrets AWS_ROLE_TERRAFORM e AWS_ROLE_ECR_PUSH do repositorio'
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: us-east-2
+  TF_VERSION: "1.10.5"
+  BOOTSTRAP_DIR: terraform-bootstrap
+  WORKING_DIR: terraform
+  IAM_DIR: terraform-iam-bootstrap
+
+concurrency:
+  group: terraform-apply
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: 🛡️ Preflight (validacao da solicitacao)
+    runs-on: ubuntu-26.04
+    outputs:
+      destroy_terraform: ${{ steps.scope.outputs.destroy_terraform }}
+      destroy_bootstrap: ${{ steps.scope.outputs.destroy_bootstrap }}
+      destroy_iam: ${{ steps.scope.outputs.destroy_iam }}
+    steps:
+      - name: 🔒 Confirmar destruicao
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          set -euo pipefail
+          if [ "$CONFIRM" != "DESTROY" ]; then
+            echo "::error::Confirmacao invalida. Informe exatamente DESTROY no input 'confirm'."
+            exit 1
+          fi
+          echo "Confirmacao recebida."
+
+      - name: 🧭 Resolver escopo
+        id: scope
+        env:
+          SCOPE: ${{ inputs.scope }}
+          PURGE_STATE_BUCKET: ${{ inputs.purge_state_bucket }}
+          REMOVE_GITHUB_SECRETS: ${{ inputs.remove_github_secrets }}
+        run: |
+          set -euo pipefail
+          case "$SCOPE" in
+            all)       T=true;  B=true;  I=true  ;;
+            terraform) T=true;  B=false; I=false ;;
+            bootstrap) T=false; B=true;  I=false ;;
+            iam)       T=false; B=false; I=true  ;;
+            *) echo "::error::Escopo invalido: $SCOPE"; exit 1 ;;
+          esac
+          echo "destroy_terraform=$T" >> "$GITHUB_OUTPUT"
+          echo "destroy_bootstrap=$B" >> "$GITHUB_OUTPUT"
+          echo "destroy_iam=$I" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Escopo do destroy"
+            echo ""
+            echo "| Etapa | Executa |"
+            echo "|:--|:--|"
+            echo "| terraform (infra) | $T |"
+            echo "| terraform-bootstrap (bucket S3) | $B |"
+            echo "| terraform-iam-bootstrap (OIDC + role) | $I |"
+            echo "| esvaziar bucket de state | $PURGE_STATE_BUCKET |"
+            echo "| remover secrets do GitHub | $REMOVE_GITHUB_SECRETS |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  destroy_terraform:
+    name: 🏗️ Destroy Terraform (Infraestrutura)
+    needs: preflight
+    if: needs.preflight.outputs.destroy_terraform == 'true'
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TF_VAR_github_org: ${{ github.repository_owner }}
+      TF_VAR_github_repo: ${{ github.event.repository.name }}
+      TF_VAR_github_owner_id: ${{ github.repository_owner_id }}
+      TF_VAR_github_repo_id: ${{ github.repository_id }}
+      TF_VAR_eks_admin_principal_arns: ${{ vars.EKS_ADMIN_PRINCIPAL_ARNS || '[]' }}
+      TF_VAR_eks_cluster_name: ${{ vars.EKS_CLUSTER_NAME || 'togglemaster-eks' }}
+      TF_VAR_terraform_role_arn: ${{ secrets.AWS_ROLE_TERRAFORM }}
+      TF_VAR_eks_existing_pipeline_access: 'false'
+      TF_VAR_argocd_allowed_cidrs: ${{ vars.ARGOCD_ALLOWED_CIDRS }}
+      TF_VAR_newrelic_license_key: ${{ secrets.NEWRELIC_LICENSE_KEY }}
+      TF_VAR_newrelic_user_api_key: ${{ secrets.NEWRELIC_USER_API_KEY }}
+      TF_VAR_newrelic_account_id: ${{ vars.NEWRELIC_ACCOUNT_ID || '' }}
+      TF_VAR_newrelic_cluster_name: ${{ vars.NEWRELIC_CLUSTER_NAME || 'teste' }}
+      TF_VAR_newrelic_region: ${{ vars.NEWRELIC_REGION || 'US' }}
+      TF_VAR_newrelic_low_data_mode: 'true'
+      TF_VAR_newrelic_enable_atp: 'false'
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v7
+
+      - name: 🔧 Setup Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: 🔑 Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TERRAFORM }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: ⚙️ Init
+        working-directory: ${{ env.WORKING_DIR }}
+        run: |
+          set -e
+          ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+          terraform init -backend-config="bucket=togglemaster-terraform-state-${ACCOUNT_ID}"
+
+      - name: 💾 Backup do state (artifact)
+        working-directory: ${{ env.WORKING_DIR }}
+        run: terraform state pull > "$RUNNER_TEMP/terraform-state-backup.json"
+
+      - name: 📤 Upload backup do state
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-state-backup
+          path: ${{ runner.temp }}/terraform-state-backup.json
+          retention-days: 90
+
+      - name: Identificar entrada de acesso EKS existente
+        run: |
+          set -uo pipefail
+          if aws eks describe-access-entry \
+            --cluster-name "$TF_VAR_eks_cluster_name" \
+            --principal-arn "$TF_VAR_terraform_role_arn" \
+            --region "$AWS_REGION" \
+            --output json > "$RUNNER_TEMP/eks-pipeline-access.json" 2> "$RUNNER_TEMP/eks-pipeline-access.err"; then
+            echo "TF_VAR_eks_existing_pipeline_access=true" >> "$GITHUB_ENV"
+          elif grep -q 'ResourceNotFoundException' "$RUNNER_TEMP/eks-pipeline-access.err"; then
+            echo "TF_VAR_eks_existing_pipeline_access=false" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Nao foi possivel consultar a access entry do EKS; assumindo false."
+            cat "$RUNNER_TEMP/eks-pipeline-access.err" >&2
+            echo "TF_VAR_eks_existing_pipeline_access=false" >> "$GITHUB_ENV"
+          fi
+
+      - name: 📋 Plan (destroy)
+        working-directory: ${{ env.WORKING_DIR }}
+        run: |
+          terraform plan -destroy -out=tfplan \
+            -var="github_org=$TF_VAR_github_org" \
+            -var="github_repo=$TF_VAR_github_repo" \
+            -var="github_owner_id=$TF_VAR_github_owner_id" \
+            -var="github_repo_id=$TF_VAR_github_repo_id" \
+            -var="eks_cluster_name=$TF_VAR_eks_cluster_name" \
+            -var="eks_admin_principal_arns=$TF_VAR_eks_admin_principal_arns" \
+            -var="terraform_role_arn=$TF_VAR_terraform_role_arn" \
+            -var="eks_existing_pipeline_access=$TF_VAR_eks_existing_pipeline_access"
+
+      - name: 💥 Destroy
+        working-directory: ${{ env.WORKING_DIR }}
+        run: terraform destroy -auto-approve tfplan
+
+  purge_state_bucket:
+    name: 🧹 Esvaziar bucket de state
+    needs: [preflight, destroy_terraform]
+    if: |
+      always() &&
+      needs.preflight.outputs.destroy_bootstrap == 'true' &&
+      inputs.purge_state_bucket &&
+      (needs.destroy_terraform.result == 'success' || needs.destroy_terraform.result == 'skipped')
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: 🔑 Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TERRAFORM }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: 🧹 Remover todas as versoes e delete markers
+        run: |
+          set -euo pipefail
+          ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+          BUCKET="togglemaster-terraform-state-${ACCOUNT_ID}"
+
+          if ! aws s3api head-bucket --bucket "$BUCKET" 2>/dev/null; then
+            echo "Bucket $BUCKET nao existe. Nada a esvaziar."
+            exit 0
+          fi
+
+          TOTAL=0
+          while true; do
+            aws s3api list-object-versions \
+              --bucket "$BUCKET" \
+              --max-items 1000 \
+              --output json > "$RUNNER_TEMP/versions.json"
+
+            COUNT=$(python3 - "$RUNNER_TEMP/versions.json" "$RUNNER_TEMP/delete.json" <<'PY'
+          import json
+          import sys
+
+          src, dst = sys.argv[1], sys.argv[2]
+          with open(src, encoding="utf-8") as fh:
+              data = json.load(fh)
+
+          objects = [
+              {"Key": item["Key"], "VersionId": item["VersionId"]}
+              for group in ("Versions", "DeleteMarkers")
+              for item in (data.get(group) or [])
+          ]
+
+          with open(dst, "w", encoding="utf-8") as fh:
+              json.dump({"Objects": objects, "Quiet": True}, fh)
+
+          print(len(objects))
+          PY
+          )
+
+            if [ "$COUNT" -eq 0 ]; then
+              break
+            fi
+
+            aws s3api delete-objects --bucket "$BUCKET" --delete "file://$RUNNER_TEMP/delete.json" > /dev/null
+            TOTAL=$((TOTAL + COUNT))
+            echo "Removidos $COUNT objetos (total: $TOTAL)"
+          done
+
+          echo "Bucket $BUCKET esvaziado. Total removido: $TOTAL"
+
+  destroy_bootstrap:
+    name: 🪣 Destroy Terraform Bootstrap (S3 Backend)
+    needs: [preflight, destroy_terraform, purge_state_bucket]
+    if: |
+      always() &&
+      needs.preflight.outputs.destroy_bootstrap == 'true' &&
+      (needs.destroy_terraform.result == 'success' || needs.destroy_terraform.result == 'skipped') &&
+      (needs.purge_state_bucket.result == 'success' || needs.purge_state_bucket.result == 'skipped')
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v7
+
+      - name: 🔧 Setup Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: 🔑 Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TERRAFORM }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: ⚙️ Init
+        working-directory: ${{ env.BOOTSTRAP_DIR }}
+        run: terraform init
+
+      - name: 📋 Plan (destroy)
+        working-directory: ${{ env.BOOTSTRAP_DIR }}
+        run: terraform plan -destroy -out=tfplan
+
+      - name: 💥 Destroy
+        working-directory: ${{ env.BOOTSTRAP_DIR }}
+        run: terraform destroy -auto-approve tfplan
+
+  destroy_iam_bootstrap:
+    name: 🔐 Destroy Terraform IAM Bootstrap (OIDC + Role)
+    needs: [preflight, destroy_bootstrap]
+    if: |
+      always() &&
+      needs.preflight.outputs.destroy_iam == 'true' &&
+      (needs.destroy_bootstrap.result == 'success' || needs.destroy_bootstrap.result == 'skipped')
+    runs-on: ubuntu-26.04
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v7
+
+      - name: 🔧 Setup Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: 🔑 Configure AWS Credentials (bootstrap, chave estatica)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-access-key-id: ${{ secrets.BOOTSTRAP_AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.BOOTSTRAP_AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: ⚙️ Init
+        working-directory: ${{ env.IAM_DIR }}
+        run: terraform init
+
+      - name: 💾 Backup do state (artifact)
+        working-directory: ${{ env.IAM_DIR }}
+        run: cp terraform.tfstate "$RUNNER_TEMP/terraform-iam-bootstrap-state-backup.json"
+
+      - name: 📤 Upload backup do state
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-iam-bootstrap-state-backup
+          path: ${{ runner.temp }}/terraform-iam-bootstrap-state-backup.json
+          retention-days: 90
+
+      - name: 📋 Plan (destroy)
+        working-directory: ${{ env.IAM_DIR }}
+        run: |
+          terraform plan -destroy -out=tfplan \
+            -var="github_org=${{ github.repository_owner }}" \
+            -var="github_repo=${{ github.event.repository.name }}" \
+            -var="github_owner_id=${{ github.repository_owner_id }}" \
+            -var="github_repo_id=${{ github.repository_id }}"
+
+      - name: 💥 Destroy
+        working-directory: ${{ env.IAM_DIR }}
+        run: terraform destroy -auto-approve tfplan
+
+      - name: 🧾 State resultante
+        if: always()
+        working-directory: ${{ env.IAM_DIR }}
+        run: terraform state list || true
+
+  remove_secrets:
+    name: 🗑️ Remover secrets do GitHub
+    needs: [preflight, destroy_iam_bootstrap]
+    if: |
+      always() &&
+      inputs.remove_github_secrets &&
+      needs.destroy_iam_bootstrap.result == 'success'
+    runs-on: ubuntu-26.04
+    steps:
+      - name: 🗑️ Remover AWS_ROLE_TERRAFORM e AWS_ROLE_ECR_PUSH
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: |
+          set -euo pipefail
+          for SECRET in AWS_ROLE_TERRAFORM AWS_ROLE_ECR_PUSH; do
+            if gh secret delete "$SECRET" --repo "${{ github.repository }}"; then
+              echo "Secret $SECRET removido."
+            else
+              echo "::warning::Nao foi possivel remover o secret $SECRET (pode nao existir)."
+            fi
+          done
+
+  summary:
+    name: 📊 Resumo
+    needs: [preflight, destroy_terraform, purge_state_bucket, destroy_bootstrap, destroy_iam_bootstrap, remove_secrets]
+    if: always()
+    runs-on: ubuntu-26.04
+    steps:
+      - name: 📊 Consolidar resultado
+        env:
+          SCOPE: ${{ inputs.scope }}
+          R_PREFLIGHT: ${{ needs.preflight.result }}
+          R_TERRAFORM: ${{ needs.destroy_terraform.result }}
+          R_PURGE: ${{ needs.purge_state_bucket.result }}
+          R_BOOTSTRAP: ${{ needs.destroy_bootstrap.result }}
+          R_IAM: ${{ needs.destroy_iam_bootstrap.result }}
+          R_SECRETS: ${{ needs.remove_secrets.result }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Destroy unificado - escopo: $SCOPE"
+            echo ""
+            echo "| Job | Resultado |"
+            echo "|:--|:--|"
+            echo "| preflight | $R_PREFLIGHT |"
+            echo "| destroy_terraform | $R_TERRAFORM |"
+            echo "| purge_state_bucket | $R_PURGE |"
+            echo "| destroy_bootstrap | $R_BOOTSTRAP |"
+            echo "| destroy_iam_bootstrap | $R_IAM |"
+            echo "| remove_secrets | $R_SECRETS |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          for RESULT in "$R_PREFLIGHT" "$R_TERRAFORM" "$R_BOOTSTRAP" "$R_IAM"; do
+            if [ "$RESULT" = "failure" ] || [ "$RESULT" = "cancelled" ]; then
+              echo "::error::Destroy nao concluido com sucesso (resultado: $RESULT)."
+              exit 1
+            fi
+          done
+          echo "Destroy concluido."
