@@ -10,10 +10,10 @@ variable "chart_version" {
   default     = "7.7.0"
 }
 
-variable "promtail_chart_version" {
-  description = "Versao do chart Helm promtail (vazio = mais recente)"
+variable "alloy_chart_version" {
+  description = "Versao do chart Helm alloy (vazio = mais recente)"
   type        = string
-  default     = "6.17.1"
+  default     = "1.17.0"
 }
 
 variable "retention_period" {

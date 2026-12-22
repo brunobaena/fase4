@@ -7,7 +7,7 @@ variable "namespace" {
 variable "chart_version" {
   description = "Versao do chart Helm kube-prometheus-stack (vazio = mais recente)"
   type        = string
-  default     = ""
+  default     = "96.9.1"
 }
 
 variable "retention" {

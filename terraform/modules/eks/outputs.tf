@@ -37,3 +37,7 @@ output "evaluation_role_arn" {
 output "keda_role_arn" {
   value = aws_iam_role.keda.arn
 }
+
+output "cluster_autoscaler_role_arn" {
+  value = aws_iam_role.cluster_autoscaler.arn
+}

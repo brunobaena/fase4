@@ -1,5 +1,5 @@
-# Loki em modo SingleBinary (um unico pod com todos os componentes) + Promtail como DaemonSet
-# coletando /var/log/pods de todos os nodes. Sem EBS CSI no cluster, o armazenamento e emptyDir.
+# Loki em modo SingleBinary (um unico pod com todos os componentes) + Grafana Alloy como DaemonSet
+# coletando os logs dos pods. Sem EBS CSI no cluster, o armazenamento e emptyDir.
 resource "helm_release" "loki" {
   name             = "loki"
   repository       = "https://grafana.github.io/helm-charts"
@@ -139,44 +139,99 @@ resource "helm_release" "loki" {
   })]
 }
 
-# Promtail: chart congelado (o sucessor e o Grafana Alloy), mantido por ser o coletor que o Loki
-# documenta para Kubernetes. Publica em http://loki.<namespace>.svc.cluster.local:3100.
-resource "helm_release" "promtail" {
-  name       = "promtail"
+# Grafana Alloy: sucessor do Promtail (chart promtail esta deprecated). DaemonSet que le os logs
+# dos pods pela API do Kubernetes (loki.source.kubernetes) e publica em
+# http://loki.<namespace>.svc.cluster.local:3100. Nao usa hostPath, entao nao depende de
+# /var/log/pods nem de privileged.
+resource "helm_release" "alloy" {
+  name       = "alloy"
   repository = "https://grafana.github.io/helm-charts"
-  chart      = "promtail"
-  version    = var.promtail_chart_version != "" ? var.promtail_chart_version : null
+  chart      = "alloy"
+  version    = var.alloy_chart_version != "" ? var.alloy_chart_version : null
   namespace  = helm_release.loki.namespace
 
   atomic          = true
   cleanup_on_fail = true
   # Mesmo motivo do helm_release.loki: upgrade_install quebra o plan sem cluster.
   wait    = true
-  timeout = 300
+  timeout = 600
 
   values = [yamlencode({
-    config = {
-      clients = [
+    controller = {
+      type = "daemonset"
+
+      # DaemonSet fica preso ao seu node (NodeAffinity): o Cluster Autoscaler nao resolve
+      # "Too many pods" para ele, porque um node novo nao ajuda o pod de um node cheio.
+      # Com prioridade alta o scheduler preempta um pod comum no node, que volta Pending,
+      # e esse sim dispara o scale-up do autoscaler.
+      priorityClassName = "system-node-critical"
+
+      tolerations = [
         {
-          url = "http://loki.${helm_release.loki.namespace}.svc.cluster.local:3100/loki/api/v1/push"
+          operator = "Exists"
         },
       ]
     }
 
-    tolerations = [
-      {
-        operator = "Exists"
-      },
-    ]
-
-    resources = {
-      requests = {
-        cpu    = "50m"
-        memory = "64Mi"
+    alloy = {
+      resources = {
+        requests = {
+          cpu    = "50m"
+          memory = "128Mi"
+        }
+        limits = {
+          cpu    = "300m"
+          memory = "256Mi"
+        }
       }
-      limits = {
-        cpu    = "200m"
-        memory = "256Mi"
+
+      # O chart passa este conteudo por tpl: nao use "{{" aqui.
+      configMap = {
+        content = <<-EOT
+          discovery.kubernetes "pods" {
+            role = "pod"
+          }
+
+          discovery.relabel "pods" {
+            targets = discovery.kubernetes.pods.targets
+
+            rule {
+              source_labels = ["__meta_kubernetes_namespace"]
+              target_label  = "namespace"
+            }
+
+            rule {
+              source_labels = ["__meta_kubernetes_pod_name"]
+              target_label  = "pod"
+            }
+
+            rule {
+              source_labels = ["__meta_kubernetes_pod_container_name"]
+              target_label  = "container"
+            }
+
+            rule {
+              source_labels = ["__meta_kubernetes_pod_node_name"]
+              target_label  = "node"
+            }
+
+            rule {
+              source_labels = ["__meta_kubernetes_pod_label_app"]
+              target_label  = "app"
+            }
+          }
+
+          loki.source.kubernetes "pods" {
+            targets    = discovery.relabel.pods.output
+            forward_to = [loki.write.default.receiver]
+          }
+
+          loki.write "default" {
+            endpoint {
+              url = "http://loki.${helm_release.loki.namespace}.svc.cluster.local:3100/loki/api/v1/push"
+            }
+          }
+        EOT
       }
     }
   })]

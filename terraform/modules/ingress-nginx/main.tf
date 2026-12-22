@@ -15,9 +15,34 @@ resource "helm_release" "ingress_nginx" {
 
   values = [yamlencode({
     controller = {
-      replicaCount = 1
+      # Duas replicas em AZs diferentes: com externalTrafficPolicy = Local cada node que roda
+      # o controller passa no health check do NLB. Com uma replica, o node escolhido e o unico
+      # alvo saudavel e uma remocao do pod deixa o NLB sem alvo.
+      replicaCount = 2
+
+      topologySpreadConstraints = [
+        {
+          maxSkew           = 1
+          topologyKey       = "topology.kubernetes.io/zone"
+          whenUnsatisfiable = "ScheduleAnyway"
+          labelSelector = {
+            matchLabels = {
+              "app.kubernetes.io/name"      = "ingress-nginx"
+              "app.kubernetes.io/instance"  = "ingress-nginx"
+              "app.kubernetes.io/component" = "controller"
+            }
+          }
+          # Ignora pods de revisoes antigas no calculo do skew durante o rolling update.
+          matchLabelKeys = ["pod-template-hash"]
+        },
+      ]
+
       service = {
         type = "LoadBalancer"
+        # Com o padrao "Cluster" o kube-proxy faz SNAT e o nginx enxerga o IP do node, nao o
+        # do cliente. Isso quebra as anotacoes whitelist-source-range (Ingress do Grafana e do
+        # ArgoCD respondiam 403). "Local" preserva o IP de origem.
+        externalTrafficPolicy = "Local"
         annotations = {
           "service.beta.kubernetes.io/aws-load-balancer-type"                              = "nlb"
           "service.beta.kubernetes.io/aws-load-balancer-cross-zone-load-balancing-enabled" = "true"

@@ -7,7 +7,7 @@ variable "namespace" {
 variable "chart_version" {
   description = "Versao do chart Helm grafana (vazio = mais recente)"
   type        = string
-  default     = ""
+  default     = "15.5.1"
 }
 
 variable "admin_user" {

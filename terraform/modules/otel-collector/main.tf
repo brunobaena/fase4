@@ -41,20 +41,35 @@ resource "helm_release" "otel_collector" {
       }
     }
 
-    ports = [
-      {
-        name          = "otlp-grpc"
-        port          = 4317
+    # O chart espera ports como mapa indexado pelo nome da porta (nao lista).
+    # Apenas OTLP e usado; Jaeger e Zipkin vem habilitados por padrao no chart.
+    ports = {
+      otlp = {
+        enabled       = true
         containerPort = 4317
+        servicePort   = 4317
         protocol      = "TCP"
-      },
-      {
-        name          = "otlp-http"
-        port          = 4318
+        appProtocol   = "grpc"
+      }
+      otlp-http = {
+        enabled       = true
         containerPort = 4318
+        servicePort   = 4318
         protocol      = "TCP"
-      },
-    ]
+      }
+      jaeger-compact = {
+        enabled = false
+      }
+      jaeger-thrift = {
+        enabled = false
+      }
+      jaeger-grpc = {
+        enabled = false
+      }
+      zipkin = {
+        enabled = false
+      }
+    }
 
     extraEnvs = [
       {

@@ -20,9 +20,11 @@ resource "aws_secretsmanager_secret_version" "admin_password" {
 # Datasources Prometheus e Loki provisionadas com UID fixo ("prometheus" e "loki") para que o
 # dashboard de k8s/observability as referencie sem depender do nome exibido.
 # O sidecar de dashboards le ConfigMaps com label grafana_dashboard=1 em qualquer namespace.
+# O chart grafana saiu de grafana.github.io/helm-charts (deprecated, sem updates desde
+# 30/01/2026) e passou a ser mantido em grafana-community.
 resource "helm_release" "grafana" {
   name             = "grafana"
-  repository       = "https://grafana.github.io/helm-charts"
+  repository       = "https://grafana-community.github.io/helm-charts"
   chart            = "grafana"
   version          = var.chart_version != "" ? var.chart_version : null
   namespace        = var.namespace
@@ -54,9 +56,10 @@ resource "helm_release" "grafana" {
         cpu    = "50m"
         memory = "128Mi"
       }
+      # Grafana 13 (chart 12.x+) recomenda ao menos 512Mi; o chart injeta GOMEMLIMIT = 90% do limit.
       limits = {
         cpu    = "300m"
-        memory = "256Mi"
+        memory = "512Mi"
       }
     }
 

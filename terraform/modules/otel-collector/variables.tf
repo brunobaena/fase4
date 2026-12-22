@@ -7,7 +7,7 @@ variable "namespace" {
 variable "chart_version" {
   description = "Versao do chart Helm opentelemetry-collector (vazio = mais recente)"
   type        = string
-  default     = ""
+  default     = "0.185.0"
 }
 
 variable "cluster_name" {

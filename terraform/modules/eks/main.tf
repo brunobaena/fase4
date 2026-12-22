@@ -95,6 +95,14 @@ resource "aws_eks_node_group" "main" {
     max_size     = var.node_max
   }
 
+  # O EKS tagueia o ASG do node group com k8s.io/cluster-autoscaler/enabled e
+  # k8s.io/cluster-autoscaler/<cluster>, usadas no auto-discovery do Cluster Autoscaler.
+  # desired_size passa a ser controlado pelo autoscaler: sem ignore_changes cada apply
+  # voltaria o node group para var.node_desired e removeria nodes em uso.
+  lifecycle {
+    ignore_changes = [scaling_config[0].desired_size]
+  }
+
   depends_on = [
     aws_iam_role_policy_attachment.node_worker,
     aws_iam_role_policy_attachment.node_cni,

@@ -107,16 +107,28 @@ module "metrics_server" {
   depends_on = [module.eks]
 }
 
+module "cluster_autoscaler" {
+  source = "./modules/cluster-autoscaler"
+
+  cluster_name = module.eks.cluster_name
+  aws_region   = var.aws_region
+  role_arn     = module.eks.cluster_autoscaler_role_arn
+
+  depends_on = [module.eks]
+}
+
+# A stack de observabilidade depende do autoscaler: se os nodes estiverem no limite de pods,
+# os pods ficam Pending ate o autoscaler adicionar um node, dentro do timeout do helm wait.
 module "prometheus" {
   source = "./modules/prometheus"
 
-  depends_on = [module.eks]
+  depends_on = [module.eks, module.cluster_autoscaler]
 }
 
 module "loki" {
   source = "./modules/loki"
 
-  depends_on = [module.eks]
+  depends_on = [module.eks, module.cluster_autoscaler]
 }
 
 module "grafana" {
@@ -127,7 +139,7 @@ module "grafana" {
   allowed_cidrs        = var.argocd_allowed_cidrs
   newrelic_graphql_url = var.newrelic_region == "EU" ? "https://api.eu.newrelic.com/graphql" : "https://api.newrelic.com/graphql"
 
-  depends_on = [module.eks, module.prometheus, module.loki, module.ingress_nginx]
+  depends_on = [module.eks, module.cluster_autoscaler, module.prometheus, module.loki, module.ingress_nginx]
 }
 
 module "otel_collector" {
@@ -136,7 +148,7 @@ module "otel_collector" {
   cluster_name           = var.eks_cluster_name
   newrelic_otlp_endpoint = var.newrelic_region == "EU" ? "https://otlp.eu01.nr-data.net:4318" : "https://otlp.nr-data.net:4318"
 
-  depends_on = [module.eks, module.prometheus, module.loki]
+  depends_on = [module.eks, module.cluster_autoscaler, module.prometheus, module.loki]
 }
 
 module "newrelic" {
