@@ -1,5 +1,5 @@
 # Loki em modo SingleBinary (um unico pod com todos os componentes) + Grafana Alloy como DaemonSet
-# coletando os logs dos pods. Sem EBS CSI no cluster, o armazenamento e emptyDir.
+# coletando os logs de infraestrutura. Sem EBS CSI no cluster, o armazenamento e emptyDir.
 resource "helm_release" "loki" {
   name             = "loki"
   repository       = "https://grafana.github.io/helm-charts"
@@ -51,6 +51,12 @@ resource "helm_release" "loki" {
 
         # Necessario para o endpoint /otlp/v1/logs usado pelo OTel Collector.
         allow_structured_metadata = true
+      }
+
+      distributor = {
+        otlp_config = {
+          default_resource_attributes_as_index_labels = ["service.name", "service.namespace", "k8s.namespace.name", "k8s.cluster.name"]
+        }
       }
 
       compactor = {
@@ -195,6 +201,13 @@ resource "helm_release" "alloy" {
           discovery.relabel "pods" {
             targets = discovery.kubernetes.pods.targets
 
+          %{if length(var.otel_application_containers) > 0~}
+            rule {
+              action        = "drop"
+              source_labels = ["__meta_kubernetes_pod_container_name"]
+              regex         = "${join("|", var.otel_application_containers)}"
+            }
+          %{endif~}
             rule {
               source_labels = ["__meta_kubernetes_namespace"]
               target_label  = "namespace"

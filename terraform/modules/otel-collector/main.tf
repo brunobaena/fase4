@@ -1,10 +1,10 @@
 # OTel Collector como peca central de telemetria: recebe OTLP (gRPC 4317 / HTTP 4318) dos
 # microsservicos e roteia cada sinal para o backend correto:
-#   metricas -> Prometheus (remote write) + New Relic
-#   logs     -> Loki (OTLP) + New Relic
+#   metricas -> Prometheus (remote write)
+#   logs     -> Loki (OTLP)
 #   traces   -> New Relic (APM)
 # A license key do New Relic vem de um Secret do Kubernetes (criado pelo ExternalSecret em
-# k8s/observability) e nunca aparece no values nem no state do Terraform.
+# k8s/observability). Este modulo armazena apenas a referencia ao Secret.
 resource "helm_release" "otel_collector" {
   name             = "otel-collector"
   repository       = "https://open-telemetry.github.io/opentelemetry-helm-charts"
@@ -26,6 +26,14 @@ resource "helm_release" "otel_collector" {
 
     image = {
       repository = "otel/opentelemetry-collector-contrib"
+    }
+
+    command = {
+      name = "otelcol-contrib"
+    }
+
+    annotations = {
+      "secret.reloader.stakater.com/reload" = var.license_secret_name
     }
 
     replicaCount = 1
@@ -107,6 +115,13 @@ resource "helm_release" "otel_collector" {
           spike_limit_percentage = 25
         }
 
+        "attributes/http" = {
+          actions = [
+            { key = "url.query", action = "delete" },
+            { key = "http.target", action = "delete" },
+          ]
+        }
+
         # Carimba o cluster em todo sinal para separar os dados no New Relic.
         resource = {
           attributes = [
@@ -131,22 +146,24 @@ resource "helm_release" "otel_collector" {
 
       exporters = {
         # Prometheus roda com enableRemoteWriteReceiver=true (modules/prometheus).
-        prometheusremotewrite = {
-          endpoint = "http://kube-prometheus-stack-prometheus.${var.namespace}.svc.cluster.local:9090/api/v1/write"
-          resource_to_telemetry_conversion = {
-            enabled = true
+        prometheus_remote_write = {
+          http = {
+            endpoint = "http://kube-prometheus-stack-prometheus.${var.namespace}.svc.cluster.local:9090/api/v1/write"
+          }
+          resource_constant_labels = {
+            included = ["service.name", "service.namespace", "k8s.namespace.name", "k8s.cluster.name", "deployment.environment.name"]
           }
         }
 
-        otlphttp = {
+        "otlp_http/newrelic" = {
           endpoint = var.newrelic_otlp_endpoint
           headers = {
             api-key = "$${env:NEW_RELIC_LICENSE_KEY}"
           }
         }
 
-        "otlphttp/loki" = {
-          logs_endpoint = "http://loki.${var.namespace}.svc.cluster.local:3100/otlp/v1/logs"
+        "otlp_http/loki" = {
+          endpoint = "http://loki.${var.namespace}.svc.cluster.local:3100/otlp"
         }
       }
 
@@ -155,17 +172,17 @@ resource "helm_release" "otel_collector" {
           metrics = {
             receivers  = ["otlp"]
             processors = ["memory_limiter", "resource", "batch"]
-            exporters  = ["prometheusremotewrite", "otlphttp"]
+            exporters  = ["prometheus_remote_write"]
           }
           logs = {
             receivers  = ["otlp"]
             processors = ["memory_limiter", "resource", "batch"]
-            exporters  = ["otlphttp/loki", "otlphttp"]
+            exporters  = ["otlp_http/loki"]
           }
           traces = {
             receivers  = ["otlp"]
-            processors = ["memory_limiter", "resource", "batch"]
-            exporters  = ["otlphttp"]
+            processors = ["memory_limiter", "resource", "attributes/http", "batch"]
+            exporters  = ["otlp_http/newrelic"]
           }
         }
       }

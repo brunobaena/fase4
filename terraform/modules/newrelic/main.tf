@@ -1,6 +1,6 @@
 # Integracao Kubernetes do New Relic (chart nr-k8s-otel-collector): coleta metricas de cluster,
-# eventos e logs do kubelet e envia direto ao New Relic. Complementa o OTel Collector de
-# modules/otel-collector, que trata a telemetria das aplicacoes (OTLP -> Prometheus/Loki/New Relic).
+# eventos e logs de infraestrutura e envia ao New Relic. A telemetria das aplicacoes
+# passa pelo Collector em modules/otel-collector.
 #
 # A license key e gravada no Secrets Manager e injetada via set_sensitive, sem aparecer no values.
 # O chart 0.16.x nao possui a chave "region" (o --set region=US do comando oficial e inerte): a regiao
@@ -49,6 +49,24 @@ resource "helm_release" "newrelic" {
   cleanup_on_fail = true
   wait            = true
   timeout         = 600
+
+  values = length(var.otel_application_containers) == 0 ? [] : [yamlencode({
+    processors = {
+      "filter/otel_applications" = {
+        error_mode = "ignore"
+        logs = {
+          log_record = [
+            "IsMatch(resource.attributes[\"k8s.container.name\"], \"^(${join("|", var.otel_application_containers)})$\")",
+          ]
+        }
+      }
+    }
+    logsPipeline = {
+      collectorIngress = {
+        processors = ["filter/otel_applications"]
+      }
+    }
+  })]
 
   set = [
     {

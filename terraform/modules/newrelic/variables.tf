@@ -51,3 +51,9 @@ variable "enable_atp" {
   type        = bool
   default     = false
 }
+
+variable "otel_application_containers" {
+  description = "Containers cujos logs sao encaminhados ao Loki pelo OTel Collector"
+  type        = list(string)
+  default     = []
+}

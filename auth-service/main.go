@@ -1,24 +1,30 @@
 package main
 
 import (
+	"context"
 	"database/sql"
+	"errors"
+	"fmt"
+	_ "github.com/jackc/pgx/v4/stdlib"
+	"github.com/joho/godotenv"
 	"log"
 	"net/http"
 	"os"
-	_ "github.com/jackc/pgx/v4/stdlib"
-	"github.com/joho/godotenv"
 )
 
 // App struct (para injeção de dependência)
 type App struct {
-	DB         *sql.DB
-	MasterKey  string
+	DB        *sql.DB
+	MasterKey string
 }
 
 func main() {
 	// Carrega o .env para desenvolvimento local. Em produção, isso não fará nada.
 	_ = godotenv.Load()
+	os.Exit(runService("auth-service", run))
+}
 
+func run(ctx context.Context) error {
 	// --- Configuração ---
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -27,24 +33,24 @@ func main() {
 
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
-		log.Fatal("DATABASE_URL deve ser definida")
+		return errors.New("DATABASE_URL deve ser definida")
 	}
 
 	masterKey := os.Getenv("MASTER_KEY")
 	if masterKey == "" {
-		log.Fatal("MASTER_KEY deve ser definida")
+		return errors.New("MASTER_KEY deve ser definida")
 	}
 
 	// --- Conexão com o Banco ---
-	db, err := connectDB(databaseURL)
+	db, err := connectDB(ctx, databaseURL)
 	if err != nil {
-		log.Fatalf("Não foi possível conectar ao banco de dados: %v", err)
+		return fmt.Errorf("não foi possível conectar ao banco de dados: %w", err)
 	}
 	defer func() { _ = db.Close() }()
 
 	app := &App{
-		DB:         db,
-		MasterKey:  masterKey,
+		DB:        db,
+		MasterKey: masterKey,
 	}
 
 	// --- Rotas da API ---
@@ -58,20 +64,18 @@ func main() {
 	// Eles são protegidos pelo middleware de autenticação
 	mux.Handle("/admin/keys", app.masterKeyAuthMiddleware(http.HandlerFunc(app.createKeyHandler)))
 
-	log.Printf("Serviço de Autenticação (Go) rodando na porta %s", port)
-	if err := http.ListenAndServe(":"+port, mux); err != nil {
-		log.Fatal(err)
-	}
+	return serveHTTP(ctx, ":"+port, "auth-service", mux)
 }
 
 // connectDB inicializa e testa a conexão com o PostgreSQL
-func connectDB(databaseURL string) (*sql.DB, error) {
+func connectDB(ctx context.Context, databaseURL string) (*sql.DB, error) {
 	db, err := sql.Open("pgx", databaseURL)
 	if err != nil {
 		return nil, err
 	}
 
-	if err = db.Ping(); err != nil {
+	if err = db.PingContext(ctx); err != nil {
+		_ = db.Close()
 		return nil, err
 	}
 

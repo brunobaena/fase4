@@ -143,8 +143,13 @@ output "loki_port_forward_command" {
 }
 
 output "otel_collector_otlp_grpc_endpoint" {
-  description = "Endpoint OTLP gRPC para os microsservicos (OTEL_EXPORTER_OTLP_ENDPOINT)"
+  description = "Endpoint OTLP gRPC do Collector"
   value       = module.otel_collector.otlp_grpc_endpoint
+}
+
+output "otel_collector_otlp_http_endpoint" {
+  description = "Endpoint OTLP HTTP para os microsservicos (OTEL_EXPORTER_OTLP_ENDPOINT)"
+  value       = module.otel_collector.otlp_http_endpoint
 }
 
 output "otel_collector_port_forward_command" {

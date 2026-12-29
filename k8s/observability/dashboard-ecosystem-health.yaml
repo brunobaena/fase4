@@ -381,7 +381,13 @@ data:
           "targets": [
             {
               "refId": "A",
-              "expr": "{namespace=~\"$namespace\"}",
+              "expr": "{namespace=~\"$namespace\",namespace!=\"\"}",
+              "queryType": "range",
+              "datasource": { "type": "loki", "uid": "loki" }
+            },
+            {
+              "refId": "B",
+              "expr": "{k8s_namespace_name=~\"$namespace\",service_name=~\".+\"}",
               "queryType": "range",
               "datasource": { "type": "loki", "uid": "loki" }
             }

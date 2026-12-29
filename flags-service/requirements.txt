@@ -3,3 +3,8 @@ psycopg2-binary==2.9.12
 gunicorn==26.0.0
 python-dotenv==1.2.2
 requests==2.34.2
+opentelemetry-distro==0.65b0
+opentelemetry-exporter-otlp-proto-http==1.44.0
+opentelemetry-instrumentation-flask==0.65b0
+opentelemetry-instrumentation-logging==0.65b0
+opentelemetry-instrumentation-requests==0.65b0

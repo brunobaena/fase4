@@ -33,13 +33,25 @@ spec:
               protocol: TCP
           env:
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
-              value: http://otel-collector-opentelemetry-collector.observability.svc.cluster.local:4317
+              value: http://otel-collector-opentelemetry-collector.observability.svc.cluster.local:4318
             - name: OTEL_EXPORTER_OTLP_PROTOCOL
-              value: grpc
+              value: http/protobuf
             - name: OTEL_SERVICE_NAME
               value: flags-service
             - name: OTEL_RESOURCE_ATTRIBUTES
-              value: service.namespace=flags,deployment.environment=production
+              value: service.namespace=flags,k8s.namespace.name=flags,deployment.environment.name=production
+            - name: OTEL_METRIC_EXPORT_INTERVAL
+              value: "30000"
+            - name: OTEL_TRACES_EXPORTER
+              value: otlp
+            - name: OTEL_METRICS_EXPORTER
+              value: otlp
+            - name: OTEL_LOGS_EXPORTER
+              value: otlp
+            - name: OTEL_PYTHON_LOG_AUTO_INSTRUMENTATION
+              value: "true"
+            - name: OTEL_SEMCONV_STABILITY_OPT_IN
+              value: http
             - name: PORT
               valueFrom:
                 configMapKeyRef:

@@ -5,4 +5,6 @@ locals {
     toset(var.eks_admin_principal_arns),
     toset([local.terraform_role_arn]),
   )
+
+  otel_application_containers = ["analytics-service", "auth-service", "evaluation-service", "flags-service", "targeting-service"]
 }

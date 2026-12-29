@@ -11,7 +11,10 @@ from psycopg2.extras import Json, RealDictCursor
 from psycopg2.pool import SimpleConnectionPool
 
 # Configura o logging
-logging.basicConfig(level=logging.INFO)
+console = logging.StreamHandler()
+console.setFormatter(logging.Formatter('%(levelname)s:%(name)s:%(message)s'))
+logging.getLogger().addHandler(console)
+logging.getLogger().setLevel(logging.INFO)
 log = logging.getLogger(__name__)
 
 # Carrega .env para desenvolvimento local

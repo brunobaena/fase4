@@ -10,10 +10,20 @@ import boto3
 from botocore.exceptions import ClientError, NoCredentialsError
 from dotenv import load_dotenv
 from flask import Flask, jsonify
+from opentelemetry import metrics, trace
+from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
 # Configura o logging
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+console = logging.StreamHandler()
+console.setFormatter(logging.Formatter('%(asctime)s - %(levelname)s - %(message)s'))
+logging.getLogger().addHandler(console)
+logging.getLogger().setLevel(logging.INFO)
 log = logging.getLogger(__name__)
+tracer = trace.get_tracer('analytics-service')
+events_processed = metrics.get_meter('analytics-service').create_counter(
+    'analytics.events.processed', description='Mensagens SQS processadas por resultado'
+)
+trace_context = TraceContextTextMapPropagator()
 
 # Carrega .env para desenvolvimento local
 load_dotenv()
@@ -45,7 +55,27 @@ except boto3.exceptions.Boto3Error as e:
 # --- SQS Worker ---
 
 def process_message(message):
-    """ Processa uma única mensagem SQS e a insere no DynamoDB """
+    """Processa uma mensagem SQS com o contexto do produtor, quando presente."""
+    attributes = message.get('MessageAttributes', {})
+    carrier = {
+        key: attributes[key]['StringValue']
+        for key in ('traceparent', 'tracestate')
+        if attributes.get(key, {}).get('StringValue')
+    }
+    with tracer.start_as_current_span(
+        'evaluation process',
+        context=trace_context.extract(carrier),
+        kind=trace.SpanKind.CONSUMER,
+        attributes={'messaging.system': 'aws_sqs'},
+    ) as span:
+        if persist_message(message):
+            events_processed.add(1, {'outcome': 'success'})
+        else:
+            span.set_status(trace.StatusCode.ERROR)
+            events_processed.add(1, {'outcome': 'error'})
+
+
+def persist_message(message):
     try:
         log.info(f"Processando mensagem ID: {message['MessageId']}")
         body = json.loads(message['Body'])
@@ -75,16 +105,18 @@ def process_message(message):
             QueueUrl=SQS_QUEUE_URL,
             ReceiptHandle=message['ReceiptHandle']
         )
+        return True
         
-    except json.JSONDecodeError as e:
-        log.error(f"Erro ao decodificar JSON da mensagem ID: {message['MessageId']} \n {message} \n {e}")
+    except json.JSONDecodeError:
+        log.error("JSON inválido na mensagem SQS %s", message.get('MessageId'))
         # Não deleta a mensagem, pode ser uma "poison pill"
     except ClientError as e:
-        log.error(f"Erro do Boto3 (DynamoDB ou SQS) ao processar {message['MessageId']}: {e}")
+        log.error("Erro do Boto3 ao processar a mensagem SQS %s: %s", message.get('MessageId'), e)
         # Não deleta a mensagem, tenta novamente
     except (KeyError, boto3.exceptions.Boto3Error) as e:
-        log.error(f"Erro inesperado ao processar {message['MessageId']}: {e}")
+        log.error("Erro inesperado ao processar a mensagem SQS %s: %s", message.get('MessageId'), e)
         # Não deleta a mensagem, tenta novamente
+    return False
 
 def sqs_worker_loop():
     """ Loop principal do worker que ouve a fila SQS """
@@ -95,6 +127,7 @@ def sqs_worker_loop():
             response = sqs_client.receive_message(
                 QueueUrl=SQS_QUEUE_URL,
                 MaxNumberOfMessages=10,  # Processa em lotes de até 10
+                MessageAttributeNames=['traceparent', 'tracestate'],
                 WaitTimeSeconds=20
             )
             

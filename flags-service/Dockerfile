@@ -25,6 +25,8 @@ COPY --chown=app:app app.py .
 
 USER app
 
+ENV OTEL_TRACES_EXPORTER=none OTEL_METRICS_EXPORTER=none OTEL_LOGS_EXPORTER=none
+
 EXPOSE 8002
 
-CMD ["gunicorn", "--bind", "0.0.0.0:8002", "app:app"]
+CMD ["opentelemetry-instrument", "gunicorn", "--bind", "0.0.0.0:8002", "app:app"]

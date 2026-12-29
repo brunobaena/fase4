@@ -128,6 +128,8 @@ module "prometheus" {
 module "loki" {
   source = "./modules/loki"
 
+  otel_application_containers = local.otel_application_containers
+
   depends_on = [module.eks, module.cluster_autoscaler]
 }
 
@@ -148,7 +150,7 @@ module "otel_collector" {
   cluster_name           = var.eks_cluster_name
   newrelic_otlp_endpoint = var.newrelic_region == "EU" ? "https://otlp.eu01.nr-data.net:4318" : "https://otlp.nr-data.net:4318"
 
-  depends_on = [module.eks, module.cluster_autoscaler, module.prometheus, module.loki]
+  depends_on = [module.eks, module.cluster_autoscaler, module.prometheus, module.loki, module.reloader]
 }
 
 module "newrelic" {
@@ -161,6 +163,8 @@ module "newrelic" {
   user_api_key  = var.newrelic_user_api_key
   low_data_mode = var.newrelic_low_data_mode
   enable_atp    = var.newrelic_enable_atp
+
+  otel_application_containers = local.otel_application_containers
 
   depends_on = [module.eks]
 }

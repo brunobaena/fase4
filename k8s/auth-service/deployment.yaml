@@ -33,13 +33,15 @@ spec:
               protocol: TCP
           env:
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
-              value: http://otel-collector-opentelemetry-collector.observability.svc.cluster.local:4317
+              value: http://otel-collector-opentelemetry-collector.observability.svc.cluster.local:4318
             - name: OTEL_EXPORTER_OTLP_PROTOCOL
-              value: grpc
+              value: http/protobuf
             - name: OTEL_SERVICE_NAME
               value: auth-service
             - name: OTEL_RESOURCE_ATTRIBUTES
-              value: service.namespace=auth,deployment.environment=production
+              value: service.namespace=auth,k8s.namespace.name=auth,deployment.environment.name=production
+            - name: OTEL_METRIC_EXPORT_INTERVAL
+              value: "30000"
             - name: PORT
               valueFrom:
                 configMapKeyRef:

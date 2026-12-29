@@ -21,3 +21,9 @@ variable "retention_period" {
   type        = string
   default     = "24h"
 }
+
+variable "otel_application_containers" {
+  description = "Containers que enviam os proprios logs por OTLP"
+  type        = list(string)
+  default     = []
+}

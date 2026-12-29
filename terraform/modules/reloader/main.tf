@@ -17,6 +17,7 @@ resource "helm_release" "reloader" {
   values = [yamlencode({
     reloader = {
       reloadStrategy = "annotations"
+      reloadOnCreate = true
     }
   })]
 }

@@ -1,8 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
-	"log"
+	"log/slog"
 	"net/http"
 )
 
@@ -16,7 +17,7 @@ func (a *App) healthHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	if err := json.NewEncoder(w).Encode(map[string]string{"status": "ok"}); err != nil {
-		log.Printf("Erro ao escrever resposta de health: %v", err)
+		slog.ErrorContext(r.Context(), "Erro ao escrever resposta de health", "error", err)
 	}
 }
 
@@ -33,14 +34,14 @@ func (a *App) evaluationHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 2. Obter a decisão (lógica de cache/serviço está em evaluator.go)
-	result, err := a.getDecision(userID, flagName)
+	result, err := a.getDecision(r.Context(), userID, flagName)
 	if err != nil {
 		// Se o erro for "não encontrado", retornamos 'false' (comportamento seguro)
 		if _, ok := err.(*NotFoundError); ok {
 			result = false
 		} else {
 			// Outros erros (serviços offline, etc)
-			log.Printf("Erro ao avaliar flag '%s': %v", flagName, err)
+			slog.ErrorContext(r.Context(), "Erro ao avaliar flag", "flag", flagName, "error", err)
 			http.Error(w, `{"error": "Erro interno ao avaliar a flag"}`, http.StatusBadGateway)
 			return
 		}
@@ -48,7 +49,7 @@ func (a *App) evaluationHandler(w http.ResponseWriter, r *http.Request) {
 
 	// 3. Enviar evento para SQS (assincronamente)
 	// Isso não bloqueia a resposta para o cliente.
-	go a.sendEvaluationEvent(userID, flagName, result)
+	go a.sendEvaluationEvent(context.WithoutCancel(r.Context()), userID, flagName, result)
 
 	// 4. Retornar a resposta
 	w.WriteHeader(http.StatusOK)
@@ -57,6 +58,6 @@ func (a *App) evaluationHandler(w http.ResponseWriter, r *http.Request) {
 		UserID:   userID,
 		Result:   result,
 	}); err != nil {
-		log.Printf("Erro ao escrever resposta de avaliação: %v", err)
+		slog.ErrorContext(r.Context(), "Erro ao escrever resposta de avaliação", "error", err)
 	}
 }
