@@ -50,7 +50,13 @@ resource "helm_release" "newrelic" {
   wait            = true
   timeout         = 600
 
-  values = length(var.otel_application_containers) == 0 ? [] : [yamlencode({
+  values = concat([yamlencode({
+    daemonset = {
+      # Os pods coletam métricas e logs do Kubernetes sem depender de metadados da EC2.
+      # O nome do cluster continua definido pelo parâmetro cluster do chart.
+      extraArgs = ["--config=yaml:processors::resource_detection/cloudproviders::detectors: [env]"]
+    }
+  })], length(var.otel_application_containers) == 0 ? [] : [yamlencode({
     processors = {
       "filter/otel_applications" = {
         error_mode = "ignore"
@@ -66,7 +72,7 @@ resource "helm_release" "newrelic" {
         processors = ["filter/otel_applications"]
       }
     }
-  })]
+  })])
 
   set = [
     {
