@@ -6,7 +6,8 @@ from functools import wraps
 import psycopg2
 import requests
 from dotenv import load_dotenv
-from flask import Flask, jsonify, request
+from flask import Flask, abort, current_app, jsonify, request
+from flask_wtf.csrf import CSRFProtect
 from psycopg2.extras import RealDictCursor
 from psycopg2.pool import SimpleConnectionPool
 
@@ -20,7 +21,20 @@ log = logging.getLogger(__name__)
 # Carrega .env para desenvolvimento local
 load_dotenv() 
 
+class BearerCSRFProtect(CSRFProtect):
+    def protect(self, apply_exemptions=False):
+        view = current_app.view_functions.get(request.endpoint)
+        # Estas rotas exigem credenciais Bearer explícitas, sem autenticação por cookies.
+        if getattr(view, "requires_bearer_auth", False):
+            return
+        if not (current_app.secret_key or current_app.config.get("WTF_CSRF_SECRET_KEY")):
+            abort(403)
+        super().protect(apply_exemptions=apply_exemptions)
+
+
 app = Flask(__name__)
+csrf = BearerCSRFProtect()
+csrf.init_app(app)
 
 # --- Configuração ---
 DATABASE_URL = os.getenv("DATABASE_URL")
@@ -47,11 +61,17 @@ def require_auth(f):
         auth_header = request.headers.get("Authorization")
         if not auth_header:
             return jsonify({"error": "Authorization header obrigatório"}), 401
+
+        credentials = auth_header.split()
+        if len(credentials) != 2 or credentials[0].lower() != "bearer":
+            return jsonify({"error": "Chave de API inválida"}), 401
         
         try:
             # Chama o /validate do auth-service
             validate_url = f"{AUTH_SERVICE_URL}/validate"
-            response = requests.get(validate_url, headers={"Authorization": auth_header}, timeout=3)
+            response = requests.get(
+                validate_url, headers={"Authorization": f"Bearer {credentials[1]}"}, timeout=3
+            )
             
             if response.status_code != 200:
                 log.warning(f"Falha na validação da chave (status: {response.status_code})")
@@ -66,6 +86,8 @@ def require_auth(f):
 
         # Se a chave for válida, continua para a rota
         return f(*args, **kwargs)
+
+    decorated.requires_bearer_auth = True
     return decorated
 
 # --- Endpoints da API ---
@@ -98,11 +120,11 @@ def create_flag():
         )
         new_flag = cur.fetchone()
         conn.commit()
-        log.info(f"Flag '{name}' criada com sucesso.")
+        log.info("Flag criada com sucesso.")
         return jsonify(new_flag), 201
     except psycopg2.IntegrityError:
         if conn: conn.rollback()
-        log.warning(f"Tentativa de criar flag duplicada: '{name}'")
+        log.warning("Tentativa de criar flag duplicada.")
         return jsonify({"error": f"Flag '{name}' já existe"}), 409
     except psycopg2.Error as e:
         if conn: conn.rollback()
@@ -146,7 +168,7 @@ def get_flag(name):
             return jsonify({"error": "Flag não encontrada"}), 404
         return jsonify(flag)
     except psycopg2.Error as e:
-        log.error(f"Erro ao buscar flag '{name}': {e}")
+        log.error("Erro ao buscar flag: %s", e)
         return jsonify({"error": "Erro interno do servidor", "details": str(e)}), 500
     finally:
         if cur: cur.close()
@@ -190,11 +212,11 @@ def update_flag(name):
             
         updated_flag = cur.fetchone()
         conn.commit()
-        log.info(f"Flag '{name}' atualizada com sucesso.")
+        log.info("Flag atualizada com sucesso.")
         return jsonify(updated_flag), 200
     except psycopg2.Error as e:
         if conn: conn.rollback()
-        log.error(f"Erro ao atualizar flag '{name}': {e}")
+        log.error("Erro ao atualizar flag: %s", e)
         return jsonify({"error": "Erro interno do servidor", "details": str(e)}), 500
     finally:
         if cur: cur.close()
@@ -215,11 +237,11 @@ def delete_flag(name):
             return jsonify({"error": "Flag não encontrada"}), 404
             
         conn.commit()
-        log.info(f"Flag '{name}' deletada com sucesso.")
+        log.info("Flag deletada com sucesso.")
         return "", 204 # 204 No Content
     except psycopg2.Error as e:
         if conn: conn.rollback()
-        log.error(f"Erro ao deletar flag '{name}': {e}")
+        log.error("Erro ao deletar flag: %s", e)
         return jsonify({"error": "Erro interno do servidor", "details": str(e)}), 500
     finally:
         if cur: cur.close()
@@ -227,4 +249,4 @@ def delete_flag(name):
 
 if __name__ == '__main__':
     port = int(os.getenv("PORT", "8002"))
-    app.run(host='0.0.0.0', port=port, debug=False)
+    app.run(host='127.0.0.1', port=port, debug=False)
