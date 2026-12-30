@@ -1,0 +1,83 @@
+name: Publicar todas as imagens no ECR
+
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  preflight:
+    name: Verificar configuração do ECR
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Verificar branch e configuração da CI
+        env:
+          AWS_ROLE_ECR_PUSH: ${{ secrets.AWS_ROLE_ECR_PUSH }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
+        run: |
+          if [[ "$GITHUB_REF" != 'refs/heads/main' ]]; then
+            echo '::error::Execute este workflow na branch main.'
+            exit 1
+          fi
+          if [[ -z "$AWS_ROLE_ECR_PUSH" ]]; then
+            echo '::error::Execute Terraform CI/CD com scope=ecr para preparar o ECR e configurar AWS_ROLE_ECR_PUSH.'
+            exit 1
+          fi
+          if [[ -z "$SONAR_TOKEN" || -z "$SONAR_ORGANIZATION" ]]; then
+            echo '::error::Configure o secret SONAR_TOKEN e a variável SONAR_ORGANIZATION para as verificações da CI.'
+            exit 1
+          fi
+
+      - name: Configurar credenciais AWS
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ECR_PUSH }}
+          aws-region: us-east-2
+
+      - name: Verificar repositórios ECR
+        run: |
+          if ! aws ecr describe-repositories \
+            --repository-names fiap/auth-service fiap/evaluation-service fiap/flags-service \
+              fiap/targeting-service fiap/analytics-service \
+            --query 'repositories[].repositoryName' --output table --no-cli-pager; then
+            echo '::error::Falha ao consultar os repositórios. Se ainda não existem, execute Terraform CI/CD com scope=ecr.'
+            exit 1
+          fi
+
+  go:
+    name: Publicar ${{ matrix.service }}
+    needs: preflight
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [auth-service, evaluation-service]
+    uses: ./.github/workflows/microservice-go.yml
+    with:
+      service: ${{ matrix.service }}
+      ecr-repository: fiap/${{ matrix.service }}
+      sonar-project-key: brunobaena-${{ matrix.service }}
+    secrets:
+      AWS_ROLE_ECR_PUSH: ${{ secrets.AWS_ROLE_ECR_PUSH }}
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+  python:
+    name: Publicar ${{ matrix.service }}
+    needs: preflight
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [flags-service, targeting-service, analytics-service]
+    uses: ./.github/workflows/microservice-python.yml
+    with:
+      service: ${{ matrix.service }}
+      ecr-repository: fiap/${{ matrix.service }}
+      sonar-project-key: brunobaena-${{ matrix.service }}
+    secrets:
+      AWS_ROLE_ECR_PUSH: ${{ secrets.AWS_ROLE_ECR_PUSH }}
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
