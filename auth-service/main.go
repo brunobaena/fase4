@@ -25,6 +25,10 @@ func main() {
 }
 
 func run(ctx context.Context) error {
+	return runWithDatabase(ctx, connectDB)
+}
+
+func runWithDatabase(ctx context.Context, openDB func(context.Context, string) (*sql.DB, error)) error {
 	// --- Configuração ---
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -42,7 +46,7 @@ func run(ctx context.Context) error {
 	}
 
 	// --- Conexão com o Banco ---
-	db, err := connectDB(ctx, databaseURL)
+	db, err := openDB(ctx, databaseURL)
 	if err != nil {
 		return fmt.Errorf("não foi possível conectar ao banco de dados: %w", err)
 	}

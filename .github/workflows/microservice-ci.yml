@@ -20,6 +20,10 @@ on:
         required: false
         type: string
         default: ''
+      has-coverage:
+        description: Whether the test job uploaded a coverage report for SonarCloud.
+        type: boolean
+        default: false
     secrets:
       AWS_ROLE_ECR_PUSH:
         description: IAM role ARN (push-only to ECR) assumed by GitHub Actions through OIDC for pushes to main.
@@ -43,6 +47,13 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      - name: Download coverage report
+        if: inputs.has-coverage
+        uses: actions/download-artifact@v4
+        with:
+          name: sonar-coverage-${{ inputs.service }}
+          path: ${{ inputs.service }}
 
       - name: Run SonarCloud analysis (SAST)
         uses: SonarSource/sonarqube-scan-action@v8

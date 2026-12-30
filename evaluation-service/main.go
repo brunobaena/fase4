@@ -20,7 +20,7 @@ import (
 // App struct para injeção de dependência
 type App struct {
 	RedisClient         *redis.Client
-	SqsSvc              *sqs.SQS
+	SqsSvc              sqsMessageSender
 	SqsQueueURL         string
 	HttpClient          *http.Client
 	FlagServiceURL      string
@@ -79,7 +79,7 @@ func run(ctx context.Context) error {
 	log.Println("Conectado ao Redis com sucesso!")
 
 	// Cliente SQS (AWS SDK)
-	var sqsSvc *sqs.SQS
+	var sqsSvc sqsMessageSender
 	if sqsQueueURL != "" {
 		sess, err := session.NewSession(&aws.Config{Region: aws.String(awsRegion)})
 		if err != nil {

@@ -47,7 +47,15 @@ jobs:
 
       - name: Run Go unit tests
         working-directory: ${{ inputs.service }}
-        run: go test -mod=readonly -v ./...
+        run: go test -mod=readonly -v -coverprofile=coverage.out ./...
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: sonar-coverage-${{ inputs.service }}
+          path: ${{ inputs.service }}/coverage.out
+          if-no-files-found: error
+          retention-days: 1
 
   lint:
     name: Linter / Static Analysis
@@ -81,6 +89,11 @@ jobs:
       service: ${{ inputs.service }}
       ecr-repository: ${{ inputs.ecr-repository }}
       sonar-project-key: ${{ inputs.sonar-project-key }}
+      has-coverage: true
+      sonar-extra-args: >-
+        -Dsonar.tests=.
+        -Dsonar.test.inclusions=**/*_test.go
+        -Dsonar.go.coverage.reportPaths=coverage.out
     secrets:
       AWS_ROLE_ECR_PUSH: ${{ secrets.AWS_ROLE_ECR_PUSH }}
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

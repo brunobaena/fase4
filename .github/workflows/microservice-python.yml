@@ -31,6 +31,8 @@ jobs:
   build-and-test:
     name: Build & Unit Test
     runs-on: ubuntu-latest
+    outputs:
+      has-coverage: ${{ steps.tests.outputs.has-coverage }}
     steps:
       - name: Check out source
         uses: actions/checkout@v7
@@ -46,20 +48,33 @@ jobs:
         working-directory: ${{ inputs.service }}
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt pytest
+          python -m pip install -r requirements.txt pytest pytest-cov
 
       - name: Compile Python service
         working-directory: ${{ inputs.service }}
         run: python -m compileall -q app.py
 
       - name: Run Python unit tests
+        id: tests
         working-directory: ${{ inputs.service }}
         run: |
           if find . -type f \( -name 'test_*.py' -o -name '*_test.py' \) -print -quit | grep -q .; then
-            python -m pytest
+            coverage_config="$RUNNER_TEMP/sonar-python.coveragerc"
+            printf '%s\n' '[run]' 'source = app' 'branch = True' 'relative_files = True' > "$coverage_config"
+            python -m pytest --cov --cov-config="$coverage_config" --cov-report=xml:coverage.xml
+            echo 'has-coverage=true' >> "$GITHUB_OUTPUT"
           else
             echo "No Python unit tests found; skipping pytest."
           fi
+
+      - name: Upload coverage report
+        if: steps.tests.outputs.has-coverage == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sonar-coverage-${{ inputs.service }}
+          path: ${{ inputs.service }}/coverage.xml
+          if-no-files-found: error
+          retention-days: 1
 
   lint:
     name: Linter / Static Analysis
@@ -92,7 +107,10 @@ jobs:
       service: ${{ inputs.service }}
       ecr-repository: ${{ inputs.ecr-repository }}
       sonar-project-key: ${{ inputs.sonar-project-key }}
-      sonar-extra-args: -Dsonar.python.version=3.14
+      has-coverage: ${{ needs.build-and-test.outputs.has-coverage == 'true' }}
+      sonar-extra-args: >-
+        -Dsonar.python.version=3.14
+        ${{ needs.build-and-test.outputs.has-coverage == 'true' && '-Dsonar.tests=. -Dsonar.test.inclusions=**/test_*.py,**/*_test.py -Dsonar.python.coverage.reportPaths=coverage.xml' || '' }}
     secrets:
       AWS_ROLE_ECR_PUSH: ${{ secrets.AWS_ROLE_ECR_PUSH }}
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

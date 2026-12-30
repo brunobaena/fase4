@@ -56,7 +56,7 @@ resource "helm_release" "newrelic" {
       # O nome do cluster continua definido pelo parâmetro cluster do chart.
       extraArgs = ["--config=yaml:processors::resource_detection/cloudproviders::detectors: [env]"]
     }
-  })], length(var.otel_application_containers) == 0 ? [] : [yamlencode({
+    })], length(var.otel_application_containers) == 0 ? [] : [yamlencode({
     processors = {
       "filter/otel_applications" = {
         error_mode = "ignore"
